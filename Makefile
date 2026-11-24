@@ -4,4 +4,7 @@ test:
 	.venv/bin/python -m pytest
 
 demo:
-	.venv/bin/uvicorn cloudops.main:app --reload
+	PYTHONPATH=src .venv/bin/uvicorn cloudops.main:app --reload
+
+ui:
+	cd ui && npm run dev

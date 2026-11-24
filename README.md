@@ -71,6 +71,10 @@ python -m pip install -e ".[dev]"
 uvicorn app.main:app --reload
 ```
 
+## Demo UI
+
+Start the API in one terminal with `make demo`. In a second terminal, run `make ui`, then open the Vite URL (normally `http://127.0.0.1:5173`). The dashboard is a **SIMULATED / ESTIMATED** demo workspace: it never deploys infrastructure.
+
 Open `http://127.0.0.1:8000` for the demo, `/health` to check the API, or `/docs` for generated API documentation. Use the pre-filled demo request, select **Analyze Infrastructure**, then select **Approve Architecture & Generate Terraform**. Generated files are review artifacts only.
 
 Run the test suite with:
