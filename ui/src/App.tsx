@@ -1,4 +1,11 @@
-import React, { useState, useEffect } from "react";
-import "./index.css";
-const steps=["Analyzing Intent","Proposed Architecture","Validation & Repair","Approval Workflow","Applying Infrastructure","Health Verification"];
-export default function App(){const[approved,setApproved]=useState(false);const[live,setLive]=useState(false);useEffect(()=>{fetch("/api/health").then(r=>setLive(r.ok)).catch(()=>setLive(false))},[]);return <div style={{height:"100vh",background:"#0b0e14",color:"#e6edf3",fontFamily:"sans-serif"}}><header style={{height:48,padding:"0 16px",display:"flex",alignItems:"center",gap:14,borderBottom:"1px solid #30363d"}}><b>⬡ CloudOps-Agent Autonomous Platform</b><small>Environment: plan-only</small><span style={{color:"#3fb950"}}>● {live?"API Live":"Demo Ready"}</span><small>Estimated Budget Cap: $100/mo</small></header><nav style={{display:"grid",gridTemplateColumns:"repeat(6,1fr)",gap:8,padding:10}}>{steps.map((x,i)=><div style={{padding:10,border:"1px solid #30363d",background:i<2?"#12351f":"#161b22"}}>{i+1}. {x}<br/><small>{i<2?"Passed":i===3?"Awaiting input":"Pending"}</small></div>)}</nav><main style={{display:"grid",gridTemplateColumns:"35% 35% 30%",gap:8,padding:8,height:"calc(100vh - 120px)"}}><section><h3>AI Collaboration & Chat</h3><p>Setup the AWS web-app under budget, enforce HTTPS and tight ingress.</p><article><b>WHAT</b><p>ALB + ECS + Private RDS + encrypted S3</p><b>SECURITY</b><p>SIMULATED · deterministic policy audit</p></article><div><b>Active Human-in-the-Loop Approval</b><p>Projected Cost: $78.40/mo (Within Limits)</p><button onClick={()=>setApproved(true)}>Approve Applied Changes</button> <button>Modify/Abort</button><p>{approved?"Approved — plan-only simulated":"Awaiting approval"}</p></div></section><section><h3>Architectural State</h3><pre>Internet Gateway\n       ↓\nApp Load Balancer\n       ↓\nECS Container → RDS PostgreSQL\n       ↘ S3 Bucket</pre><p>Resources to add: 5, destroy: 0</p></section><section><h3>Deployment Terminal & Timeline</h3><pre>SIMULATED/ESTIMATED\n- ingress (80)\n+ ingress (443)\nValidation PASSED</pre><p>🔴 Attempt 1 Fail<br/>🟡 Attempt 2 Fixing<br/>⚪ Attempt 3</p></section></main></div>}
+import { Routes, Route } from "react-router-dom";
+import Home from "@/pages/Home";
+
+// One <Route> per page in src/pages; BrowserRouter already wraps this in main.tsx.
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<Home />} />
+    </Routes>
+  );
+}

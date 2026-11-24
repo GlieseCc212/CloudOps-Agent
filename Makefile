@@ -7,4 +7,4 @@ demo:
 	PYTHONPATH=src .venv/bin/uvicorn cloudops.main:app --reload
 
 ui:
-	cd ui && npm run dev
+	cd ui && npm run dev -- --host 127.0.0.1 --port 5176
