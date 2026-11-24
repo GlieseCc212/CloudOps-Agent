@@ -10,4 +10,5 @@ class Settings(BaseSettings):
     environment: str = "plan-only"
     log_level: str = "INFO"
     gemini_model: str = "gemini-2.5-flash"
+    gemini_api_key: str = ""
     allow_real_deploy: bool = False

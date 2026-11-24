@@ -17,3 +17,7 @@ The new `src/cloudops` package establishes typed configuration, safe logging, a 
 3. **What is pydantic-settings?** It maps environment variables into validated Python configuration.
 4. **Why use a `src/` layout?** It separates installable application code from repository files and reduces accidental imports from the project root.
 5. **Why plan-only by default?** Cloud changes can cost money or create security risk, so they need explicit approval and an additional real-deploy flag.
+
+## Stage 2
+
+`InfraSpec` validates structured intent data, while `missing_questions()` explicitly asks for absent traffic or budget instead of guessing. The Gemini adapter is configured by environment variables; tests use `FakeLLMClient` only.

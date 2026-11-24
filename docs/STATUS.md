@@ -2,8 +2,8 @@
 
 | Component | Status | Evidence |
 |---|---|---|
-| Intent Agent | PROTOTYPE | Earlier V1 deterministic extractor; Gemini adapter not implemented |
-| InfraSpec Schema | PROTOTYPE | Existing Pydantic V1 schema |
+| Intent Agent | TESTED | Gemini adapter plus FakeLLMClient-backed extraction tests |
+| InfraSpec Schema | TESTED | Stage 2 Pydantic schema and clarification tests |
 | Orchestrator | PROTOTYPE | Existing deterministic V1 workflow; LangGraph not implemented |
 | AWS/Azure/GCP Adapters | PROTOTYPE | Static provider catalog |
 | Cost Engine | TESTED | Deterministic prototype dataset and unit tests |
