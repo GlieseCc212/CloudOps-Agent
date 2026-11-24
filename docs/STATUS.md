@@ -1,0 +1,29 @@
+# Status
+
+| Component | Status | Evidence |
+|---|---|---|
+| Intent Agent | PROTOTYPE | Earlier V1 deterministic extractor; Gemini adapter not implemented |
+| InfraSpec Schema | PROTOTYPE | Existing Pydantic V1 schema |
+| Orchestrator | PROTOTYPE | Existing deterministic V1 workflow; LangGraph not implemented |
+| AWS/Azure/GCP Adapters | PROTOTYPE | Static provider catalog |
+| Cost Engine | TESTED | Deterministic prototype dataset and unit tests |
+| Security Engine | TESTED | Deterministic prototype rules and unit tests |
+| Architecture Agent | PROTOTYPE | Evidence-constrained V1 recommendation |
+| Explanation Layer | PROTOTYPE | Template/evidence based |
+| Approval Gates | PROTOTYPE | In-memory approval before Terraform generation |
+| Terraform Generator | PROTOTYPE | Review-only artifacts |
+| Terraform Validation | NOT STARTED | Terraform CLI integration absent |
+| Repair Loop | NOT STARTED | Planned |
+| AWS Deployment | NOT STARTED | Plan-only policy |
+| Azure Deployment | FUTURE | Planned |
+| GCP Deployment | FUTURE | Planned |
+| Deployment Verification | NOT STARTED | Planned |
+| Rollback | NOT STARTED | Planned |
+| Monitoring | FUTURE | Planned simulated monitoring |
+| Optimization | NOT STARTED | Planned |
+| Deployment History | NOT STARTED | SQLite not implemented |
+| Personalization | NOT STARTED | Planned |
+| Compliance | FUTURE | Planned |
+| CI/CD | FUTURE | Planned |
+| Kubernetes | FUTURE | Planned |
+| Post-deployment Self-Healing | FUTURE | Planned |
