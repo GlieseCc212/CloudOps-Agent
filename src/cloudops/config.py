@@ -12,3 +12,5 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     gemini_api_key: str = ""
     allow_real_deploy: bool = False
+    history_db_path: str = "cloudops_history.db"
+    terraform_dir: str = "generated_terraform"

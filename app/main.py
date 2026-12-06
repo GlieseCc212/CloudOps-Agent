@@ -1,11 +1,17 @@
 """FastAPI application entry point."""
 
 import logging
+import sys
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+
+# Ensure src/ is importable even when uvicorn app.main:app is launched without PYTHONPATH=src.
+_src_dir = str(Path(__file__).resolve().parents[1] / "src")
+if _src_dir not in sys.path:
+    sys.path.insert(0, _src_dir)
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -15,6 +21,7 @@ from app.orchestrator.workflow import PlanningWorkflow
 from app.schemas.analysis import AnalyzeRequest
 from app.schemas.health import HealthResponse
 from app.services.analysis_store import AnalysisStore
+from cloudops.router import router as cloudops_workflow_router
 
 
 settings = get_settings()
@@ -23,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.1.0",
+    version="0.2.0",
     description="Safe, intent-based cloud infrastructure planning platform.",
 )
 static_dir = Path(__file__).parent / "static"
@@ -34,6 +41,7 @@ terraform_agent = TerraformAgent(generated_dir)
 
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
 app.mount("/generated", StaticFiles(directory=generated_dir, check_dir=False), name="generated")
+app.include_router(cloudops_workflow_router)
 
 
 @app.get("/", include_in_schema=False)
