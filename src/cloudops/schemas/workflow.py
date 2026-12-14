@@ -91,9 +91,43 @@ class DeploymentResultModel(BaseModel):
 class MonitoringSummaryModel(BaseModel):
     simulated: bool
     cpu_percent: float
+    memory_percent: float = 34.0
+    p95_latency_ms: float = 24.0
+    error_rate_percent: float = 0.0
     recommendation: str
     approval_required: bool
+    optimization_applied: bool = False
     healthy_resources: int
+
+
+class HclCheckModel(BaseModel):
+    name: str
+    status: Literal["PASS", "WARN", "FAIL"]
+    detail: str
+
+
+class PlannedResourceModel(BaseModel):
+    address: str
+    resource_type: str
+    action: str
+    status: str
+    endpoint: str
+    latency_ms: int = 15
+
+
+class BuildStepModel(BaseModel):
+    step: str
+    status: Literal["PASS", "SIMULATED", "SKIPPED", "FAIL"]
+    detail: str
+    timestamp: str
+
+
+class BuildVerificationModel(BaseModel):
+    simulated: bool = True
+    plan_summary: str
+    checks: list[HclCheckModel] = Field(default_factory=list)
+    resources: list[PlannedResourceModel] = Field(default_factory=list)
+    build_steps: list[BuildStepModel] = Field(default_factory=list)
 
 
 class ApprovalStateModel(BaseModel):
@@ -155,6 +189,61 @@ class ScenarioInfo(BaseModel):
     accent: Literal["amber", "blue", "purple"]
 
 
+class StackOptionModel(BaseModel):
+    language: str
+    framework: str
+    recommended_database: str | None = None
+    compute_model: str
+    best_cloud: str
+    fit_score: int
+    strengths: list[str] = Field(default_factory=list)
+    tradeoffs: list[str] = Field(default_factory=list)
+    reason: str
+    selected: bool = False
+
+
+class StackRecommendationModel(BaseModel):
+    workload_type: str
+    summary: str
+    options: list[StackOptionModel] = Field(default_factory=list)
+
+
+class SandboxFileModel(BaseModel):
+    filename: str
+    content: str
+
+
+class SandboxTerminalLineModel(BaseModel):
+    command: str
+    output: str
+    exit_code: int
+    timestamp: str
+
+
+class LiveHealthModel(BaseModel):
+    alive: bool
+    http_status: int | None = None
+    latency_ms: float | None = None
+    pid: int | None = None
+    url: str | None = None
+    checked_at: str
+    message: str
+    recent_logs: list[str] = Field(default_factory=list)
+
+
+class SandboxAppModel(BaseModel):
+    workspace: str
+    app_title: str
+    status: Literal["STOPPED", "BUILT", "RUNNING", "FAILED"] = "STOPPED"
+    port: int | None = None
+    pid: int | None = None
+    preview_url: str | None = None
+    files: list[SandboxFileModel] = Field(default_factory=list)
+    terminal: list[SandboxTerminalLineModel] = Field(default_factory=list)
+    tests_passed: bool = False
+    live_health: LiveHealthModel | None = None
+
+
 class RunResponse(BaseModel):
     run_id: str
     scenario_id: str | None = None
@@ -167,6 +256,7 @@ class RunResponse(BaseModel):
     updated_at: str
     spec: InfraSpec
     missing_questions: list[ClarifyingQuestion] = Field(default_factory=list)
+    stack_recommendation: StackRecommendationModel | None = None
     pipeline_steps: list[PipelineStepModel]
     provider_comparison: list[ProviderComparisonItem] = Field(default_factory=list)
     security_findings: list[SecurityFindingModel] = Field(default_factory=list)
@@ -177,10 +267,12 @@ class RunResponse(BaseModel):
     approvals: ApprovalStateModel
     terraform: TerraformStateModel
     validation: ValidationResultModel | None = None
+    build_verification: BuildVerificationModel | None = None
     repair_attempts: list[RepairAttemptModel] = Field(default_factory=list)
     repair_diff_lines: list[str] = Field(default_factory=list)
     deployment: DeploymentResultModel | None = None
     monitoring: MonitoringSummaryModel | None = None
+    sandbox_app: SandboxAppModel | None = None
     chat_messages: list[ChatMessageModel] = Field(default_factory=list)
     timeline: list[TimelineEventModel] = Field(default_factory=list)
     logs: list[LogEntryModel] = Field(default_factory=list)
@@ -218,6 +310,21 @@ class ClarifyRequest(BaseModel):
 
 
 class ModifyRequest(BaseModel):
+    instruction: str = Field(min_length=3, max_length=2000)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=2, max_length=2000)
+
+
+class SelectStackRequest(BaseModel):
+    application: str = Field(min_length=1, max_length=100)
+    database: str | None = None
+    containerized: bool | None = None
+    preferred_provider: str | None = None
+
+
+class ModifyAppRequest(BaseModel):
     instruction: str = Field(min_length=3, max_length=2000)
 
 

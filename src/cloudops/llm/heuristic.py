@@ -9,6 +9,12 @@ from cloudops.llm.base import LLMClient
 from cloudops.schemas.infrastructure import InfraSpec
 
 
+_GENERIC_APP_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("web-app", "Web App"),
+    ("web app", "Web App"),
+    ("microservice", "Microservice"),
+)
+
 _APP_PATTERNS: tuple[tuple[str, str], ...] = (
     ("fastapi", "FastAPI"),
     ("django", "Django"),
@@ -20,11 +26,16 @@ _APP_PATTERNS: tuple[tuple[str, str], ...] = (
     ("express", "Express"),
     ("spring boot", "Spring Boot"),
     ("spring", "Spring"),
+    ("laravel", "Laravel"),
+    ("rails", "Ruby on Rails"),
     ("react", "React Web App"),
     ("golang", "Go"),
+    ("rust", "Rust"),
+    ("dotnet", ".NET"),
+    (".net", ".NET"),
     ("python", "Python"),
-    ("web-app", "Web App"),
-    ("web app", "Web App"),
+    ("java", "Java"),
+    ("php", "PHP"),
 )
 
 _DB_PATTERNS: tuple[tuple[str, str], ...] = (
@@ -48,6 +59,10 @@ class HeuristicLLMClient(LLMClient):
         lower = raw_request.lower()
 
         application = self._match_first(lower, _APP_PATTERNS)
+        if application is None and re.search(r"\bgo\b", lower):
+            application = "Go"
+        if application is None:
+            application = self._match_first(lower, _GENERIC_APP_PATTERNS)
         database = self._match_first(lower, _DB_PATTERNS)
         containerized: bool | None = None
         if any(tok in lower for tok in ("docker", "container", "containerized", "fargate", "ecs", "cloud run", "kubernetes", "k8s")):
@@ -93,6 +108,7 @@ class HeuristicLLMClient(LLMClient):
             r"(?:around |about |approximately )?(\d[\d,]*)\s*k\s*(?:users?|requests?|req)\s*(?:per|a|/)\s*day",
             r"(?:around |about |approximately )?(\d[\d,]*)\s*(?:users?|user visits?|requests?|req)\s*(?:per|a|/)\s*day",
             r"(\d[\d,]*)\s*daily\s*(?:users?|requests?)",
+            r"(?:for|with|around|about)\s*(\d[\d,]*)\s*(?:users?|students?)\b",
         )
         for idx, pattern in enumerate(patterns):
             match = re.search(pattern, text)
@@ -115,13 +131,42 @@ class HeuristicLLMClient(LLMClient):
         return None
 
 
+def extract_requested_provider(request: str) -> str | None:
+    """Return an explicitly requested single provider, unless the prompt asks to compare multiple."""
+    lower = request.lower()
+    mentioned = []
+    if re.search(r"\baws\b|amazon web services", lower):
+        mentioned.append("AWS")
+    if re.search(r"\bazure\b|microsoft azure", lower):
+        mentioned.append("Azure")
+    if re.search(r"\bgcp\b|google cloud", lower):
+        mentioned.append("GCP")
+    if len(mentioned) == 1 and not any(tok in lower for tok in ("vs", "compare", "best cloud", "choose")):
+        return mentioned[0]
+    return None
+
+
 def extract_security_config(request: str, spec: InfraSpec, scenario_id: str | None = None) -> tuple[dict[str, object], list[str]]:
     """Derive deterministic security engine inputs and any initial IaC policy errors from the request."""
     lower = request.lower()
-    database_public = bool(re.search(r"public\s+(?:database|postgres|postgresql|mysql|rds|db)", lower))
-    open_world = bool(re.search(r"0\.0\.0\.0/0|open firewall|all ports", lower))
-    port_80_bug = scenario_id == "aws-repair" or "bug injection" in lower or "port 80" in lower or "http only" in lower
-    unencrypted_bug = scenario_id == "aws-repair" or "unencrypted" in lower or "no encryption" in lower
+    # If an operator explicitly requested remediation in a modification, clear prior simulated flaws.
+    remediated_by_mod = "modification:" in lower and any(
+        tok in lower.split("modification:")[-1]
+        for tok in ("fix security", "restrict ingress", "close port", "make it private", "enable encryption", "tls 443", "use https")
+    )
+
+    database_public = False if remediated_by_mod else bool(
+        re.search(r"public\s+(?:database|postgres|postgresql|mysql|rds|db)", lower)
+    )
+    open_world = False if remediated_by_mod else bool(
+        re.search(r"0\.0\.0\.0/0|open firewall|all ports", lower)
+    )
+    port_80_bug = False if remediated_by_mod else (
+        scenario_id == "aws-repair" or "bug injection" in lower or "port 80" in lower or "http only" in lower
+    )
+    unencrypted_bug = False if remediated_by_mod else (
+        scenario_id == "aws-repair" or "unencrypted" in lower or "no encryption" in lower
+    )
 
     public_ports: list[int] = [443]
     if open_world:
@@ -129,9 +174,9 @@ def extract_security_config(request: str, spec: InfraSpec, scenario_id: str | No
     elif port_80_bug:
         public_ports = [80, 443]
 
-    https_enabled = not port_80_bug and ("http only" not in lower)
+    https_enabled = not port_80_bug and ("http only" not in lower or remediated_by_mod)
     encryption_enabled = not unencrypted_bug
-    backups_enabled = bool(spec.database) and ("no backup" not in lower)
+    backups_enabled = True if not spec.database else ("no backup" not in lower)
 
     config: dict[str, object] = {
         "database_public": database_public,

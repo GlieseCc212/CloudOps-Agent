@@ -154,9 +154,86 @@ export interface DeploymentResultModel {
 export interface MonitoringSummaryModel {
   simulated: boolean;
   cpu_percent: number;
+  memory_percent: number;
+  p95_latency_ms: number;
+  error_rate_percent: number;
   recommendation: string;
   approval_required: boolean;
+  optimization_applied: boolean;
   healthy_resources: number;
+}
+
+export interface HclCheckModel {
+  name: string;
+  status: "PASS" | "WARN" | "FAIL";
+  detail: string;
+}
+
+export interface PlannedResourceModel {
+  address: string;
+  resource_type: string;
+  action: string;
+  status: string;
+  endpoint: string;
+  latency_ms: number;
+}
+
+export interface BuildStepModel {
+  step: string;
+  status: "PASS" | "SIMULATED" | "SKIPPED" | "FAIL";
+  detail: string;
+  timestamp: string;
+}
+
+export interface SandboxFileModel {
+  filename: string;
+  content: string;
+}
+
+export interface SandboxTerminalLineModel {
+  command: string;
+  output: string;
+  exit_code: number;
+  timestamp: string;
+}
+
+export type SandboxStreamEvent =
+  | { type: "step"; id: string; status: "running" | "done" | "error"; label: string; timestamp: string }
+  | { type: "terminal"; entry: SandboxTerminalLineModel; timestamp: string }
+  | { type: "files"; workspace: string; app_title: string; files: SandboxFileModel[]; timestamp: string }
+  | { type: "done"; run: RunResponse; timestamp: string }
+  | { type: "error"; message: string; timestamp?: string };
+
+export interface LiveHealthModel {
+  alive: boolean;
+  http_status: number | null;
+  latency_ms: number | null;
+  pid: number | null;
+  url: string | null;
+  checked_at: string;
+  message: string;
+  recent_logs: string[];
+}
+
+export interface SandboxAppModel {
+  workspace: string;
+  app_title: string;
+  status: "STOPPED" | "BUILT" | "RUNNING" | "FAILED";
+  port: number | null;
+  pid: number | null;
+  preview_url: string | null;
+  files: SandboxFileModel[];
+  terminal: SandboxTerminalLineModel[];
+  tests_passed: boolean;
+  live_health: LiveHealthModel | null;
+}
+
+export interface BuildVerificationModel {
+  simulated: boolean;
+  plan_summary: string;
+  checks: HclCheckModel[];
+  resources: PlannedResourceModel[];
+  build_steps: BuildStepModel[];
 }
 
 export interface ChatMessageModel {
@@ -182,9 +259,29 @@ export interface LogEntryModel {
   message: string;
 }
 
+export interface StackOptionModel {
+  language: string;
+  framework: string;
+  recommended_database: string | null;
+  compute_model: string;
+  best_cloud: string;
+  fit_score: number;
+  strengths: string[];
+  tradeoffs: string[];
+  reason: string;
+  selected: boolean;
+}
+
+export interface StackRecommendationModel {
+  workload_type: string;
+  summary: string;
+  options: StackOptionModel[];
+}
+
 export interface RunResponse {
   run_id: string;
   scenario_id: string | null;
+  preferred_provider: string | null;
   environment: string;
   request: string;
   status: WorkflowStatus;
@@ -193,6 +290,7 @@ export interface RunResponse {
   updated_at: string;
   spec: InfraSpec;
   missing_questions: ClarifyingQuestion[];
+  stack_recommendation: StackRecommendationModel | null;
   pipeline_steps: PipelineStepModel[];
   provider_comparison: ProviderComparisonItem[];
   security_findings: SecurityFindingModel[];
@@ -203,10 +301,12 @@ export interface RunResponse {
   approvals: ApprovalStateModel;
   terraform: TerraformStateModel;
   validation: ValidationResultModel | null;
+  build_verification: BuildVerificationModel | null;
   repair_attempts: RepairAttemptModel[];
   repair_diff_lines: string[];
   deployment: DeploymentResultModel | null;
   monitoring: MonitoringSummaryModel | null;
+  sandbox_app: SandboxAppModel | null;
   chat_messages: ChatMessageModel[];
   timeline: TimelineEventModel[];
   logs: LogEntryModel[];

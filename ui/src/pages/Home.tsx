@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Circle,
   Cloud,
+  Code2,
   Database,
   GitCompareArrows,
   Globe2,
@@ -21,6 +22,8 @@ import {
   Menu,
   Network,
   Play,
+  Plus,
+  Rocket,
   RotateCcw,
   ScrollText,
   Search,
@@ -35,33 +38,48 @@ import {
 import { ApiError } from "@/lib/api";
 import {
   abortRun,
+  applyOptimization,
   approveArchitecture,
   approveDeployment,
+  buildSandboxApp,
+  chatRun,
   clarifyRun,
   createRun,
   fetchHealth,
+  fetchLiveHealth,
   fetchPreferences,
   fetchRun,
   fetchRuns,
   fetchScenarios,
   modifyRun,
+  modifySandboxApp,
   resetRun,
+  selectStack,
+  startSandboxApp,
+  stopSandboxApp,
+  streamSandboxBuild,
+  streamSandboxModify,
+  terraformZipUrl,
   updatePreferences,
 } from "@/lib/cloudopsApi";
 import type {
   PipelineStepModel,
   PreferencesModel,
   RunResponse,
+  SandboxFileModel,
+  SandboxStreamEvent,
+  SandboxTerminalLineModel,
   ScenarioInfo,
   TopologyNode as TopologyNodeModel,
 } from "@/lib/types";
+import { BuildWorkspaceView, type LiveStreamStep } from "@/components/BuildWorkspaceView";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 
-type NavSection = "dashboard" | "history" | "topology" | "audit" | "settings";
-type CenterUpperTab = "topology" | "visual";
-type CenterLowerTab = "validation" | "comparison" | "security" | "terraform";
-type AuditSubTab = "timeline" | "repair" | "monitoring";
+type NavSection = "dashboard" | "workspace" | "history" | "topology" | "audit" | "settings";
+type CenterUpperTab = "topology" | "visual" | "browser";
+type CenterLowerTab = "validation" | "comparison" | "stack" | "security" | "terraform";
+type AuditSubTab = "timeline" | "repair" | "build" | "monitoring";
 
 const DEFAULT_PIPELINE_STEPS: PipelineStepModel[] = [
   { id: "intent", label: "Intent & Spec", status: "pending", detail: "Ready" },
@@ -280,11 +298,17 @@ function LowerAnalysisPanel({
   run,
   activeTab,
   onClarify,
+  onSelectStack,
   isBusy,
 }: {
   run: RunResponse | null;
   activeTab: CenterLowerTab;
   onClarify: (answers: Record<string, string>) => void;
+  onSelectStack?: (payload: {
+    application: string;
+    database?: string | null;
+    preferred_provider?: string | null;
+  }) => void;
   isBusy: boolean;
 }) {
   const [clarifyInputs, setClarifyInputs] = useState<Record<string, string>>({});
@@ -306,6 +330,71 @@ function LowerAnalysisPanel({
     return (
       <div className="diff-panel p-4 text-slate-400 text-xs" data-testid="analysis-empty-panel">
         No active analysis. Use the prompt box on the left or select a demo scenario below to start the workflow.
+      </div>
+    );
+  }
+
+  if (activeTab === "stack") {
+    const stackRec = run.stack_recommendation;
+    return (
+      <div className="diff-panel subpanel-scroll" data-testid="stack-advisor-panel">
+        <div className="diff-file">
+          <Layers3 size={13} />
+          <span>{stackRec ? `${stackRec.workload_type} · Language & Framework Advisor` : "Stack Advisor"}</span>
+          <span className="diff-file-tag">{run.spec.application ?? "Unselected"}</span>
+        </div>
+        {!stackRec || stackRec.options.length === 0 ? (
+          <div className="p-3 text-xs text-slate-400">No stack options available yet.</div>
+        ) : (
+          <div className="p-2.5 space-y-2">
+            <p className="text-[10px] text-slate-400">{stackRec.summary}</p>
+            {stackRec.options.map((opt) => (
+              <div
+                key={`${opt.language}-${opt.framework}`}
+                className={`border rounded p-2 ${opt.selected ? "border-sky-500/60 bg-sky-950/20" : "border-slate-800 bg-slate-900/40"}`}
+                data-testid={`stack-option-${opt.framework.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <strong className="text-xs text-slate-100">
+                      {opt.language} · {opt.framework}
+                    </strong>
+                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">
+                      Fit {opt.fit_score}/100 · Best: {opt.best_cloud}
+                    </span>
+                  </div>
+                  {onSelectStack ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={opt.selected ? "secondary" : "outline"}
+                      disabled={isBusy || opt.selected}
+                      onClick={() =>
+                        onSelectStack({
+                          application: opt.framework,
+                          database: opt.recommended_database,
+                          preferred_provider: opt.best_cloud,
+                        })
+                      }
+                      data-testid={`select-stack-btn-${opt.framework.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+                    >
+                      {opt.selected ? "Active Stack ✓" : "Use This Stack"}
+                    </Button>
+                  ) : null}
+                </div>
+                <p className="text-[10px] text-slate-300 mt-1">{opt.reason}</p>
+                <div className="text-[9px] font-mono text-slate-400 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                  <span>DB: {opt.recommended_database ?? "None"}</span>
+                  <span>Compute: {opt.compute_model}</span>
+                </div>
+                <div className="text-[9px] text-emerald-300/90 mt-1">+ {opt.strengths.join(" · ")}</div>
+                {opt.tradeoffs.length > 0 ? (
+                  <div className="text-[9px] text-amber-300/80">- {opt.tradeoffs.join(" · ")}</div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
@@ -338,20 +427,28 @@ function LowerAnalysisPanel({
             {run.provider_comparison.map((item) => (
               <div
                 key={item.provider}
-                className={`score-row ${item.recommended ? "score-winner" : ""}`}
+                className="border-b border-slate-800/80 last:border-b-0 pb-1.5"
                 data-testid={`comparison-row-${item.provider.toLowerCase()}`}
               >
-                <span>
-                  <Cloud size={12} /> {item.provider} {item.recommended ? "★" : ""}
-                </span>
-                <span>
-                  ${item.cost.total.toFixed(2)}
-                  {item.cost.within_budget === false ? " (!)" : ""}
-                </span>
-                <span>
-                  {item.fit_score} / {item.security_score}
-                </span>
-                <span>{item.total_score}</span>
+                <div className={`score-row border-b-0 ${item.recommended ? "score-winner" : ""}`}>
+                  <span>
+                    <Cloud size={12} /> {item.provider} {item.recommended ? "★" : ""}
+                  </span>
+                  <span>
+                    ${item.cost.total.toFixed(2)}
+                    {item.cost.within_budget === false ? " (!)" : ""}
+                  </span>
+                  <span>
+                    {item.fit_score} / {item.security_score}
+                  </span>
+                  <span>{item.total_score}</span>
+                </div>
+                <div className="px-1 text-[9px] font-mono text-slate-400 flex flex-wrap justify-between gap-1">
+                  <span>{item.services.join(" · ")}</span>
+                  <span>
+                    C:${item.cost.compute.toFixed(1)} D:${item.cost.database.toFixed(1)} S:${item.cost.storage.toFixed(1)} N:${item.cost.network.toFixed(1)}
+                  </span>
+                </div>
               </div>
             ))}
           </div>
@@ -432,8 +529,16 @@ function LowerAnalysisPanel({
               {file.filename}
             </button>
           ))}
+          <a
+            href={terraformZipUrl(run.run_id)}
+            download={`cloudops-${run.run_id.slice(0, 8)}-terraform.zip`}
+            className="tf-tab ml-auto border-sky-500/40 text-sky-300 hover:bg-sky-950/40"
+            data-testid="download-terraform-zip-btn"
+          >
+            Download .zip
+          </a>
           {run.validation ? (
-            <span className="ml-auto">
+            <span>
               <StatusPill
                 status={run.validation.status}
                 label={`${run.validation.status}${run.validation.simulated ? " · SIM" : ""}`}
@@ -442,6 +547,14 @@ function LowerAnalysisPanel({
             </span>
           ) : null}
         </div>
+        {run.build_verification ? (
+          <div className="px-2.5 py-1.5 border-b border-slate-800 bg-slate-900/50 text-[9.5px] font-mono flex flex-wrap items-center justify-between gap-2" data-testid="tf-plan-summary">
+            <span className="text-emerald-300">{run.build_verification.plan_summary}</span>
+            <span className="text-slate-400">
+              HCL Checks: {run.build_verification.checks.filter((c) => c.status === "PASS").length}/{run.build_verification.checks.length} PASS
+            </span>
+          </div>
+        ) : null}
         {activeFile ? (
           <pre className="tf-code" data-testid="tf-file-content">
             {activeFile.content}
@@ -453,12 +566,41 @@ function LowerAnalysisPanel({
 
   // Default tab: Validation & Diff (or Clarifying Questions when paused)
   if (run.status === "CLARIFICATION_REQUIRED") {
+    const needsApp = run.missing_questions.some((q) => q.field === "application");
+    const stackOptions = run.stack_recommendation?.options ?? [];
     return (
       <div className="clarification-panel subpanel-scroll" data-testid="clarification-panel">
         <div className="clarification-banner" data-testid="clarification-banner">
           <HelpCircle size={15} />
           <span>Execution paused · {run.missing_questions.length} answer(s) required</span>
         </div>
+        {needsApp && stackOptions.length > 0 && onSelectStack ? (
+          <div className="mt-2 p-2 rounded border border-slate-800 bg-slate-900/50" data-testid="clarify-stack-picker">
+            <div className="text-[10px] text-slate-300 mb-1.5">
+              Recommended languages/frameworks for <strong>{run.stack_recommendation?.workload_type}</strong>:
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {stackOptions.map((opt) => (
+                <button
+                  key={`${opt.language}-${opt.framework}`}
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() =>
+                    onSelectStack({
+                      application: opt.framework,
+                      database: opt.recommended_database,
+                      preferred_provider: opt.best_cloud,
+                    })
+                  }
+                  className="text-[10px] font-mono px-2 py-1 rounded border border-sky-500/40 bg-sky-950/30 text-sky-200 hover:bg-sky-900/40 cursor-pointer"
+                  data-testid={`clarify-pick-stack-${opt.framework.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+                >
+                  {opt.language}/{opt.framework} ({opt.fit_score}% · {opt.best_cloud})
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <form
           className="clarify-form"
           onSubmit={(e) => {
@@ -575,6 +717,7 @@ function ApprovalCard({
   run,
   onApproveArchitecture,
   onApproveDeployment,
+  onOpenWorkspace,
   onAbort,
   onReset,
   isBusy,
@@ -582,6 +725,7 @@ function ApprovalCard({
   run: RunResponse | null;
   onApproveArchitecture: () => void;
   onApproveDeployment: () => void;
+  onOpenWorkspace: () => void;
   onAbort: () => void;
   onReset: () => void;
   isBusy: boolean;
@@ -704,8 +848,8 @@ function ApprovalCard({
             onClick={onApproveDeployment}
             disabled={isBusy}
           >
-            <CheckCircle2 size={14} />
-            Approve Deployment (Plan-Only)
+            <Rocket size={14} />
+            Approve & Build in Workspace
           </Button>
         ) : deployed || aborted ? (
           <Button
@@ -724,6 +868,19 @@ function ApprovalCard({
             Answer Clarifying Questions First
           </Button>
         )}
+
+        {awaitingDeploy || deployed ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="h-[27px] text-[10px] border-sky-500/45 text-sky-300 hover:bg-sky-500/10"
+            data-testid="open-workspace-btn"
+            onClick={onOpenWorkspace}
+          >
+            <Code2 size={13} />
+            Open Workspace
+          </Button>
+        ) : null}
 
         {awaitingArch || awaitingDeploy || isClarifying ? (
           <Button
@@ -761,10 +918,28 @@ export default function Home() {
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>("aws-repair");
   const [environment, setEnvironment] = useState<string>("stg-env-west");
   const [promptText, setPromptText] = useState<string>("");
-  const [promptMode, setPromptMode] = useState<"new" | "modify">("new");
+  const [promptMode, setPromptMode] = useState<"new" | "chat" | "modify" | "modify_app">("new");
+  const [wsPromptMode, setWsPromptMode] = useState<"build_modify" | "chat" | "new">("build_modify");
+  const [rightLogMode, setRightLogMode] = useState<"logs" | "terminal">("logs");
+  const [selectedSandboxFile, setSelectedSandboxFile] = useState<string>("app.py");
+  const [previewNonce, setPreviewNonce] = useState<number>(0);
+  const [isStreamingBuild, setIsStreamingBuild] = useState<boolean>(false);
+  const [streamSteps, setStreamSteps] = useState<LiveStreamStep[]>([]);
+  const [streamTerminal, setStreamTerminal] = useState<SandboxTerminalLineModel[]>([]);
+  const [streamFiles, setStreamFiles] = useState<SandboxFileModel[]>([]);
+  const [streamWorkspace, setStreamWorkspace] = useState<string | null>(null);
+  const [streamAppTitle, setStreamAppTitle] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState<boolean>(false);
+  const chatStreamRef = useRef<HTMLDivElement | null>(null);
 
   const healthQuery = useQuery({ queryKey: ["health"], queryFn: fetchHealth, retry: false });
+  const liveHealthQuery = useQuery({
+    queryKey: ["live-health", activeRun?.run_id],
+    queryFn: () => fetchLiveHealth(activeRun!.run_id),
+    enabled: Boolean(activeRun?.sandbox_app),
+    refetchInterval: 5000,
+    retry: false,
+  });
   const scenariosQuery = useQuery({ queryKey: ["scenarios"], queryFn: fetchScenarios, retry: false });
   const runsQuery = useQuery({ queryKey: ["runs"], queryFn: fetchRuns, retry: false });
   const prefsQuery = useQuery({ queryKey: ["preferences"], queryFn: fetchPreferences, retry: false });
@@ -782,35 +957,131 @@ export default function Home() {
     }
   }, [prefsQuery.data]);
 
-  const didInitRun = useRef(false);
-
-  // Restore the latest run from SQLite history on initial load if none is active.
-  useEffect(() => {
-    if (!didInitRun.current && !activeRun && runsQuery.data && runsQuery.data.length > 0) {
-      didInitRun.current = true;
-      fetchRun(runsQuery.data[0].run_id)
-        .then((run) => setActiveRun(run))
-        .catch(() => {});
-    }
-  }, [activeRun, runsQuery.data]);
+  const startNewSession = () => {
+    setActiveRun(null);
+    setNavSection("dashboard");
+    setTopologyView("topology");
+    setLowerTab("validation");
+    setAuditTab("timeline");
+    setPromptMode("new");
+    setWsPromptMode("build_modify");
+    setPromptText("");
+    setStreamSteps([]);
+    setStreamTerminal([]);
+    setStreamFiles([]);
+    setStreamWorkspace(null);
+    setStreamAppTitle(null);
+  };
 
   const scenarios: ScenarioInfo[] = scenariosQuery.data ?? [];
 
-  const syncRun = (run: RunResponse) => {
+  useEffect(() => {
+    if (chatStreamRef.current) {
+      chatStreamRef.current.scrollTop = chatStreamRef.current.scrollHeight;
+    }
+  }, [activeRun?.chat_messages.length]);
+
+  const syncRun = (run: RunResponse, nextMode?: "new" | "chat" | "modify" | "modify_app") => {
     setActiveRun(run);
+    if (run.sandbox_app) {
+      setStreamFiles(run.sandbox_app.files);
+      setStreamTerminal(run.sandbox_app.terminal);
+      setStreamWorkspace(run.sandbox_app.workspace);
+      setStreamAppTitle(run.sandbox_app.app_title);
+    } else {
+      setStreamFiles([]);
+      setStreamTerminal([]);
+      setStreamWorkspace(null);
+      setStreamAppTitle(null);
+    }
     if (run.status === "CLARIFICATION_REQUIRED") {
       setLowerTab("validation");
       setPromptMode("modify");
-    } else {
-      setPromptMode("new");
+    } else if (nextMode) {
+      setPromptMode(nextMode);
     }
     queryClient.invalidateQueries({ queryKey: ["runs"] });
+    queryClient.invalidateQueries({ queryKey: ["live-health", run.run_id] });
+  };
+
+  const applyStreamEvent = (ev: SandboxStreamEvent) => {
+    if (ev.type === "step") {
+      setStreamSteps((prev) => {
+        const next = [...prev];
+        const idx = next.findIndex((s) => s.id === ev.id);
+        const item: LiveStreamStep = {
+          id: ev.id,
+          label: ev.label,
+          status: ev.status,
+          timestamp: ev.timestamp,
+        };
+        if (idx >= 0) {
+          next[idx] = item;
+          return next;
+        }
+        return [...next, item];
+      });
+    } else if (ev.type === "terminal") {
+      setStreamTerminal((prev) => [...prev, ev.entry]);
+    } else if (ev.type === "files") {
+      setStreamFiles(ev.files);
+      setStreamWorkspace(ev.workspace);
+      setStreamAppTitle(ev.app_title);
+    }
+  };
+
+  const runStreamingBuild = async (runId: string) => {
+    setNavSection("workspace");
+    setIsStreamingBuild(true);
+    setStreamSteps([]);
+    setStreamTerminal([]);
+    setStreamFiles([]);
+    setStreamWorkspace(`generated_apps/${runId.slice(0, 8)}`);
+    setStreamAppTitle(activeRun?.sandbox_app?.app_title ?? activeRun?.spec.application ?? null);
+    try {
+      const updated = await streamSandboxBuild(runId, applyStreamEvent);
+      syncRun(updated);
+      setAuditTab("build");
+      setTopologyView("browser");
+      setRightLogMode("terminal");
+      setPreviewNonce((n) => n + 1);
+      toast.success("Sandbox build complete & running", {
+        description: updated.sandbox_app?.preview_url ?? "Live preview active in Build Workspace.",
+      });
+    } catch (err) {
+      toast.error("Sandbox build failed", { description: extractErrorMessage(err) });
+    } finally {
+      setIsStreamingBuild(false);
+    }
+  };
+
+  const runStreamingModify = async (runId: string, instruction: string) => {
+    setNavSection("workspace");
+    setIsStreamingBuild(true);
+    setStreamSteps([]);
+    setStreamTerminal(activeRun?.sandbox_app?.terminal ?? []);
+    setStreamFiles(activeRun?.sandbox_app?.files ?? []);
+    try {
+      const updated = await streamSandboxModify(runId, instruction, applyStreamEvent);
+      syncRun(updated, "modify_app");
+      setPromptText("");
+      setTopologyView("browser");
+      setRightLogMode("terminal");
+      setPreviewNonce((n) => n + 1);
+      toast.success("App modified, tested & restarted", {
+        description: "Passed py_compile and pytest cleanly.",
+      });
+    } catch (err) {
+      toast.error("App modification failed", { description: extractErrorMessage(err) });
+    } finally {
+      setIsStreamingBuild(false);
+    }
   };
 
   const createMutation = useMutation({
     mutationFn: createRun,
     onSuccess: (run) => {
-      syncRun(run);
+      syncRun(run, "chat");
       setPromptText("");
       toast.success("Pipeline executed", {
         description:
@@ -822,10 +1093,19 @@ export default function Home() {
     onError: (err) => toast.error("Analysis failed", { description: extractErrorMessage(err) }),
   });
 
+  const chatMutation = useMutation({
+    mutationFn: ({ runId, message }: { runId: string; message: string }) => chatRun(runId, message),
+    onSuccess: (run) => {
+      syncRun(run, "chat");
+      setPromptText("");
+    },
+    onError: (err) => toast.error("Chat failed", { description: extractErrorMessage(err) }),
+  });
+
   const modifyMutation = useMutation({
     mutationFn: ({ runId, instruction }: { runId: string; instruction: string }) => modifyRun(runId, instruction),
     onSuccess: (run) => {
-      syncRun(run);
+      syncRun(run, "chat");
       setPromptText("");
       toast.info("Plan modified", { description: "Re-evaluated comparison, cost, and security; approvals reset." });
     },
@@ -857,6 +1137,7 @@ export default function Home() {
     onSuccess: (run) => {
       syncRun(run);
       setLowerTab("terraform");
+      setAuditTab("build");
       toast.success("Architecture approved", {
         description: `Unlocked ${run.terraform.files.length} Terraform files (${run.validation?.status ?? "validated"}).`,
       });
@@ -868,11 +1149,81 @@ export default function Home() {
     mutationFn: approveDeployment,
     onSuccess: (run) => {
       syncRun(run);
+      setAuditTab("build");
+      if (run.sandbox_app?.preview_url) {
+        setTopologyView("browser");
+        setRightLogMode("terminal");
+        setPreviewNonce((n) => n + 1);
+      }
       toast.success("Deployment gate completed", {
-        description: run.deployment?.message ?? "Plan-only verification complete.",
+        description: run.sandbox_app?.preview_url
+          ? `Sandbox app live at ${run.sandbox_app.preview_url}`
+          : run.deployment?.message ?? "Plan-only verification complete.",
       });
     },
     onError: (err) => toast.error("Deployment failed", { description: extractErrorMessage(err) }),
+  });
+
+  const buildAppMutation = useMutation({
+    mutationFn: buildSandboxApp,
+    onSuccess: (run) => {
+      syncRun(run);
+      setTopologyView("browser");
+      setRightLogMode("terminal");
+      setPreviewNonce((n) => n + 1);
+      toast.success("Sandbox app built & launched", {
+        description: run.sandbox_app?.preview_url ?? "Ready in Live App Browser.",
+      });
+    },
+    onError: (err) => toast.error("Sandbox build failed", { description: extractErrorMessage(err) }),
+  });
+
+  const modifyAppMutation = useMutation({
+    mutationFn: ({ runId, instruction }: { runId: string; instruction: string }) =>
+      modifySandboxApp(runId, instruction),
+    onSuccess: (run) => {
+      syncRun(run, "modify_app");
+      setPromptText("");
+      setTopologyView("browser");
+      setRightLogMode("terminal");
+      setPreviewNonce((n) => n + 1);
+      toast.success("App updated & restarted", {
+        description: "Re-ran pytest and reloaded Live App Browser.",
+      });
+    },
+    onError: (err) => toast.error("App modification failed", { description: extractErrorMessage(err) }),
+  });
+
+  const startAppMutation = useMutation({
+    mutationFn: startSandboxApp,
+    onSuccess: (run) => {
+      syncRun(run);
+      setPreviewNonce((n) => n + 1);
+      toast.success("Sandbox app started");
+    },
+    onError: (err) => toast.error("Start failed", { description: extractErrorMessage(err) }),
+  });
+
+  const stopAppMutation = useMutation({
+    mutationFn: stopSandboxApp,
+    onSuccess: (run) => {
+      syncRun(run);
+      toast.warning("Sandbox app stopped", {
+        description: "Live health monitor will reflect DOWN state.",
+      });
+    },
+    onError: (err) => toast.error("Stop failed", { description: extractErrorMessage(err) }),
+  });
+
+  const applyOptMutation = useMutation({
+    mutationFn: applyOptimization,
+    onSuccess: (run) => {
+      syncRun(run);
+      toast.success("Simulated optimization applied", {
+        description: `Updated monthly burn estimate to $${run.impact.estimated_monthly_usd?.toFixed(2) ?? "0"}/mo.`,
+      });
+    },
+    onError: (err) => toast.error("Optimization failed", { description: extractErrorMessage(err) }),
   });
 
   const abortMutation = useMutation({
@@ -893,6 +1244,29 @@ export default function Home() {
     onError: (err) => toast.error("Reset failed", { description: extractErrorMessage(err) }),
   });
 
+  const selectStackMutation = useMutation({
+    mutationFn: ({
+      runId,
+      application,
+      database,
+      preferred_provider,
+    }: {
+      runId: string;
+      application: string;
+      database?: string | null;
+      preferred_provider?: string | null;
+    }) => selectStack(runId, { application, database, preferred_provider }),
+    onSuccess: (run) => {
+      syncRun(run, run.status === "CLARIFICATION_REQUIRED" ? "modify" : "chat");
+      toast.success(`Selected ${run.spec.application ?? "stack"}`, {
+        description: run.recommendation
+          ? `Re-scored providers: ${run.recommendation.provider} (${run.recommendation.total_score}/100, $${run.recommendation.monthly_cost_usd.toFixed(2)}/mo).`
+          : "Updated specification; complete remaining inputs to run provider scoring.",
+      });
+    },
+    onError: (err) => toast.error("Stack update failed", { description: extractErrorMessage(err) }),
+  });
+
   const savePrefsMutation = useMutation({
     mutationFn: updatePreferences,
     onSuccess: (saved) => {
@@ -905,12 +1279,20 @@ export default function Home() {
 
   const isBusy =
     createMutation.isPending ||
+    chatMutation.isPending ||
     modifyMutation.isPending ||
     clarifyMutation.isPending ||
     approveArchMutation.isPending ||
     approveDeployMutation.isPending ||
     abortMutation.isPending ||
-    resetMutation.isPending;
+    resetMutation.isPending ||
+    selectStackMutation.isPending ||
+    applyOptMutation.isPending ||
+    buildAppMutation.isPending ||
+    modifyAppMutation.isPending ||
+    startAppMutation.isPending ||
+    stopAppMutation.isPending ||
+    isStreamingBuild;
 
   const runDemoScenario = (scenarioId: string) => {
     const scenario = scenarios.find((s) => s.id === scenarioId);
@@ -928,11 +1310,19 @@ export default function Home() {
   const handleSubmitPrompt = () => {
     const trimmed = promptText.trim();
     if (!trimmed) {
-      toast.error("Enter an infrastructure request first.");
+      toast.error("Enter a prompt or question first.");
       return;
     }
     if (activeRun && activeRun.status === "CLARIFICATION_REQUIRED" && promptMode === "modify") {
       clarifyMutation.mutate({ runId: activeRun.run_id, answers: {}, reply: trimmed });
+      return;
+    }
+    if (activeRun && promptMode === "chat") {
+      chatMutation.mutate({ runId: activeRun.run_id, message: trimmed });
+      return;
+    }
+    if (activeRun && promptMode === "modify_app") {
+      runStreamingModify(activeRun.run_id, trimmed);
       return;
     }
     if (activeRun && promptMode === "modify") {
@@ -945,6 +1335,36 @@ export default function Home() {
     });
   };
 
+  const handleWorkspacePromptSubmit = () => {
+    const trimmed = promptText.trim();
+    if (!trimmed) {
+      if (activeRun?.approvals.architecture_approved && !activeRun.sandbox_app) {
+        runStreamingBuild(activeRun.run_id);
+        return;
+      }
+      toast.error("Enter an instruction or question first.");
+      return;
+    }
+    if (wsPromptMode === "new" || !activeRun) {
+      createMutation.mutate({ request: trimmed, environment });
+      setNavSection("dashboard");
+      return;
+    }
+    if (wsPromptMode === "chat") {
+      chatMutation.mutate({ runId: activeRun.run_id, message: trimmed });
+      return;
+    }
+    if (activeRun.sandbox_app) {
+      runStreamingModify(activeRun.run_id, trimmed);
+      return;
+    }
+    if (activeRun.approvals.architecture_approved) {
+      runStreamingBuild(activeRun.run_id);
+      return;
+    }
+    toast.info("Approve architecture first before launching the sandbox build.");
+    setNavSection("dashboard");
+  };
   const rerunCurrent = () => {
     if (activeRun) {
       createMutation.mutate({
@@ -985,7 +1405,8 @@ export default function Home() {
         </div>
         <nav className="rail-nav" aria-label="Primary navigation" data-testid="primary-navigation">
           {[
-            { icon: Menu, label: "Dashboard", id: "dashboard" as const },
+            { icon: Menu, label: "Architecture & Plan", id: "dashboard" as const },
+            { icon: Code2, label: "Build Workspace (Chat · Files · Terminal · Browser)", id: "workspace" as const },
             { icon: Layers3, label: `History (${runsQuery.data?.length ?? 0})`, id: "history" as const },
             { icon: Network, label: "Topology & Compare", id: "topology" as const },
             { icon: ScrollText, label: "Audit & IaC", id: "audit" as const },
@@ -1017,6 +1438,45 @@ export default function Home() {
               <span data-testid="brand-subtitle">Intent → Spec → Multi-Cloud → Approval → IaC</span>
             </div>
           </div>
+
+          <div className="workspace-switch" data-testid="workspace-page-switcher">
+            <button
+              type="button"
+              className={`workspace-switch-btn ${navSection === "dashboard" ? "is-active" : ""}`}
+              onClick={() => setNavSection("dashboard")}
+              data-testid="switch-page-architecture"
+            >
+              1. Architecture & Plan
+            </button>
+            <button
+              type="button"
+              className={`workspace-switch-btn ${navSection === "workspace" ? "is-active" : ""}`}
+              onClick={() => setNavSection("workspace")}
+              data-testid="switch-page-workspace"
+            >
+              <Code2 size={12} />
+              2. Build Workspace
+              {activeRun?.sandbox_app?.status === "RUNNING" ? (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              ) : activeRun?.approvals.architecture_approved ? (
+                <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+              ) : null}
+            </button>
+          </div>
+
+          {activeRun ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={startNewSession}
+              className="h-[25px] text-[10px] border-slate-700 text-slate-200 hover:border-sky-500"
+              data-testid="new-session-button"
+            >
+              <Plus size={11} />
+              New Session
+            </Button>
+          ) : null}
 
           <div className="top-bar-spacer" />
 
@@ -1208,6 +1668,29 @@ export default function Home() {
               </div>
             </div>
           </div>
+        ) : navSection === "workspace" ? (
+          <BuildWorkspaceView
+            run={activeRun}
+            liveHealth={liveHealthQuery.data}
+            isStreaming={isStreamingBuild}
+            isBusy={isBusy}
+            streamSteps={streamSteps}
+            streamTerminal={streamTerminal}
+            streamFiles={streamFiles}
+            streamWorkspace={streamWorkspace}
+            streamAppTitle={streamAppTitle}
+            previewNonce={previewNonce}
+            promptText={promptText}
+            promptMode={wsPromptMode}
+            onChangePromptText={setPromptText}
+            onChangePromptMode={setWsPromptMode}
+            onSubmitPrompt={handleWorkspacePromptSubmit}
+            onBackToArchitecture={() => setNavSection("dashboard")}
+            onStartLiveBuild={() => activeRun && runStreamingBuild(activeRun.run_id)}
+            onStartApp={() => activeRun && startAppMutation.mutate(activeRun.run_id)}
+            onStopApp={() => activeRun && stopAppMutation.mutate(activeRun.run_id)}
+            onReloadPreview={() => setPreviewNonce((n) => n + 1)}
+          />
         ) : navSection === "audit" ? (
           <div className="subview-container" data-testid="audit-focus-view">
             <div className="subview-card">
@@ -1242,7 +1725,13 @@ export default function Home() {
             <section className="panel left-panel" data-testid="ai-collaboration-panel">
               <PanelTitle
                 icon={Bot}
-                meta={activeRun ? activeRun.intent_source : "ready"}
+                meta={
+                  activeRun
+                    ? activeRun.intent_source
+                    : healthQuery.data?.gemini_configured
+                      ? "gemini-ready"
+                      : "heuristic"
+                }
                 testId="ai-panel-heading"
               >
                 AI Collaboration & Chat
@@ -1256,7 +1745,7 @@ export default function Home() {
                 </span>
               </div>
 
-              <div className="chat-stream" data-testid="chat-stream">
+              <div className="chat-stream" ref={chatStreamRef} data-testid="chat-stream">
                 {!activeRun ? (
                   <div className="chat-message chat-message-bot" data-testid="chat-empty-message">
                     <div className="avatar avatar-bot">
@@ -1343,14 +1832,34 @@ export default function Home() {
                       New Request
                     </button>
                     {activeRun ? (
-                      <button
-                        type="button"
-                        className={`prompt-mode-pill ${promptMode === "modify" ? "is-active" : ""}`}
-                        onClick={() => setPromptMode("modify")}
-                        data-testid="prompt-mode-modify"
-                      >
-                        {activeRun.status === "CLARIFICATION_REQUIRED" ? "Answer Clarify" : "Modify Plan"}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className={`prompt-mode-pill ${promptMode === "chat" ? "is-active" : ""}`}
+                          onClick={() => setPromptMode("chat")}
+                          data-testid="prompt-mode-chat"
+                        >
+                          Ask AI
+                        </button>
+                        <button
+                          type="button"
+                          className={`prompt-mode-pill ${promptMode === "modify" ? "is-active" : ""}`}
+                          onClick={() => setPromptMode("modify")}
+                          data-testid="prompt-mode-modify"
+                        >
+                          {activeRun.status === "CLARIFICATION_REQUIRED" ? "Answer Clarify" : "Modify Plan"}
+                        </button>
+                        {activeRun.sandbox_app ? (
+                          <button
+                            type="button"
+                            className={`prompt-mode-pill ${promptMode === "modify_app" ? "is-active" : ""}`}
+                            onClick={() => setPromptMode("modify_app")}
+                            data-testid="prompt-mode-modify-app"
+                          >
+                            Modify App
+                          </button>
+                        ) : null}
+                      </>
                     ) : null}
                   </div>
                   <span className="text-[9px] font-mono text-slate-500">⌘ + ↵</span>
@@ -1360,11 +1869,15 @@ export default function Home() {
                     className="prompt-textarea"
                     data-testid="prompt-textarea"
                     placeholder={
-                      promptMode === "modify" && activeRun
-                        ? activeRun.status === "CLARIFICATION_REQUIRED"
-                          ? "e.g. FastAPI with PostgreSQL for 5000 users/day under $100/month"
-                          : "e.g. Increase budget to $150/month or prefer GCP"
-                        : "e.g. Deploy Dockerized FastAPI with PostgreSQL for 5000 users/day under $100/month with strict HTTPS"
+                      promptMode === "modify_app" && activeRun
+                        ? "e.g. Add a 'hostel alarm' category and show total excuse count"
+                        : promptMode === "chat" && activeRun
+                          ? "Ask Gemini about cost, security findings, provider choice, or Terraform..."
+                          : promptMode === "modify" && activeRun
+                            ? activeRun.status === "CLARIFICATION_REQUIRED"
+                              ? "e.g. FastAPI with PostgreSQL for 5000 users/day under $100/month"
+                              : "e.g. Increase budget to $150/month or switch to GCP"
+                            : "e.g. Build a daily late-to-college excuse generator app on GCP free tier under $0/month"
                     }
                     value={promptText}
                     onChange={(e) => setPromptText(e.target.value)}
@@ -1415,6 +1928,14 @@ export default function Home() {
                 >
                   Visual Diagram
                 </button>
+                <button
+                  type="button"
+                  className={`view-tab ${topologyView === "browser" ? "is-active" : ""}`}
+                  onClick={() => setTopologyView("browser")}
+                  data-testid="live-browser-tab"
+                >
+                  Live App Browser {activeRun?.sandbox_app?.status === "RUNNING" ? "●" : ""}
+                </button>
                 <span className="view-tools">
                   <button
                     type="button"
@@ -1445,6 +1966,88 @@ export default function Home() {
 
               {topologyView === "topology" ? (
                 <TopologyMap run={activeRun} zoom={zoom} />
+              ) : topologyView === "browser" ? (
+                <div className="topology-map flex flex-col" data-testid="live-app-browser">
+                  {activeRun?.sandbox_app?.preview_url ? (
+                    <>
+                      <div className="flex items-center gap-2 px-2.5 py-1.5 border-b border-slate-800 bg-slate-900/90 text-[10px] font-mono">
+                        <StatusPill
+                          status={(liveHealthQuery.data?.alive ?? activeRun.sandbox_app.status === "RUNNING") ? "healthy" : "danger"}
+                          label={(liveHealthQuery.data?.alive ?? activeRun.sandbox_app.status === "RUNNING") ? "LIVE 200" : "STOPPED"}
+                          testId="browser-health-pill"
+                        />
+                        <span className="text-slate-300 truncate flex-1">{activeRun.sandbox_app.preview_url}</span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => setPreviewNonce((n) => n + 1)}
+                          data-testid="browser-reload-btn"
+                        >
+                          Reload
+                        </Button>
+                        {(liveHealthQuery.data?.alive ?? activeRun.sandbox_app.status === "RUNNING") ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={isBusy}
+                            onClick={() => stopAppMutation.mutate(activeRun.run_id)}
+                            data-testid="browser-stop-btn"
+                          >
+                            Stop
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={isBusy}
+                            onClick={() => startAppMutation.mutate(activeRun.run_id)}
+                            data-testid="browser-start-btn"
+                          >
+                            Start
+                          </Button>
+                        )}
+                        <a
+                          href={activeRun.sandbox_app.preview_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-sky-300 hover:underline px-1"
+                        >
+                          Open ↗
+                        </a>
+                      </div>
+                      <iframe
+                        key={`${activeRun.sandbox_app.preview_url}-${previewNonce}`}
+                        src={activeRun.sandbox_app.preview_url}
+                        title={activeRun.sandbox_app.app_title}
+                        className="w-full flex-1 border-0 bg-[#0b1120]"
+                        data-testid="live-app-iframe"
+                      />
+                    </>
+                  ) : (
+                    <div className="flex-1 flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-slate-400">
+                      <Globe2 size={22} className="text-sky-400" />
+                      <span>
+                        {activeRun?.approvals.architecture_approved
+                          ? "Architecture approved. Build & launch the runnable demo app in the isolated sandbox."
+                          : "Approve architecture & deployment to build the sandbox app and view it live here."}
+                      </span>
+                      {activeRun?.approvals.architecture_approved ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isBusy}
+                          onClick={() => buildAppMutation.mutate(activeRun.run_id)}
+                          data-testid="build-sandbox-app-btn"
+                        >
+                          Build & Launch Sandbox App
+                        </Button>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="visual-diagram" data-testid="visual-diagram">
                   <div className="visual-orbit orbit-one" />
@@ -1474,6 +2077,7 @@ export default function Home() {
                     [
                       ["validation", "Validation & Diff"],
                       ["comparison", "Providers & Cost"],
+                      ["stack", "Stack & Fit"],
                       ["security", `Security (${activeRun?.security_findings.length ?? 0})`],
                       ["terraform", activeRun?.terraform.unlocked ? "Terraform ✓" : "Terraform 🔒"],
                     ] as const
@@ -1500,6 +2104,9 @@ export default function Home() {
                 onClarify={(answers) =>
                   activeRun && clarifyMutation.mutate({ runId: activeRun.run_id, answers })
                 }
+                onSelectStack={(payload) =>
+                  activeRun && selectStackMutation.mutate({ runId: activeRun.run_id, ...payload })
+                }
                 isBusy={isBusy}
               />
             </section>
@@ -1512,7 +2119,8 @@ export default function Home() {
               <ApprovalCard
                 run={activeRun}
                 onApproveArchitecture={() => activeRun && approveArchMutation.mutate(activeRun.run_id)}
-                onApproveDeployment={() => activeRun && approveDeployMutation.mutate(activeRun.run_id)}
+                onApproveDeployment={() => activeRun && runStreamingBuild(activeRun.run_id)}
+                onOpenWorkspace={() => setNavSection("workspace")}
                 onAbort={() => activeRun && abortMutation.mutate(activeRun.run_id)}
                 onReset={() => activeRun && resetMutation.mutate(activeRun.run_id)}
                 isBusy={isBusy}
@@ -1539,6 +2147,14 @@ export default function Home() {
                     </button>
                     <button
                       type="button"
+                      className={`sub-tab ${auditTab === "build" ? "is-selected" : ""}`}
+                      onClick={() => setAuditTab("build")}
+                      data-testid="audit-tab-build"
+                    >
+                      Build ({activeRun?.build_verification?.resources.length ?? 0})
+                    </button>
+                    <button
+                      type="button"
                       className={`sub-tab ${auditTab === "monitoring" ? "is-selected" : ""}`}
                       onClick={() => setAuditTab("monitoring")}
                       data-testid="audit-tab-monitoring"
@@ -1549,6 +2165,39 @@ export default function Home() {
                   <div className="timeline-list">
                     {!activeRun ? (
                       <p className="text-[10px] text-slate-500">No events yet.</p>
+                    ) : auditTab === "build" ? (
+                      !activeRun.build_verification ? (
+                        <p className="text-[10px] text-slate-500">
+                          Approve architecture to build & verify Terraform resources.
+                        </p>
+                      ) : (
+                        <div className="space-y-2 text-[9.5px]" data-testid="build-verification-panel">
+                          <div className="font-mono text-emerald-300">
+                            {activeRun.build_verification.plan_summary}
+                          </div>
+                          <div className="space-y-1 border-t border-slate-800 pt-1.5">
+                            {activeRun.build_verification.build_steps.map((step) => (
+                              <div key={step.step} className="flex items-start justify-between gap-1.5">
+                                <span className="text-slate-200">{step.step}</span>
+                                <StatusPill status={step.status} testId={`build-step-${step.step.slice(0, 1)}`} />
+                              </div>
+                            ))}
+                          </div>
+                          <div className="space-y-1 border-t border-slate-800 pt-1.5">
+                            {activeRun.build_verification.resources.map((res) => (
+                              <div key={res.address} className="border border-slate-800 rounded p-1 bg-slate-900/40">
+                                <div className="flex items-center justify-between gap-1">
+                                  <strong className="font-mono text-slate-200 truncate">{res.address}</strong>
+                                  <span className="text-[8px] font-mono text-sky-300">{res.status}</span>
+                                </div>
+                                <div className="text-[8px] font-mono text-slate-400 truncate">
+                                  {res.endpoint} · {res.latency_ms}ms
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )
                     ) : auditTab === "repair" ? (
                       activeRun.repair_attempts.length === 0 ? (
                         <p className="text-[10px] text-slate-500">No repair attempts triggered.</p>
@@ -1568,15 +2217,91 @@ export default function Home() {
                         ))
                       )
                     ) : auditTab === "monitoring" ? (
-                      activeRun.monitoring ? (
+                      activeRun.monitoring || activeRun.sandbox_app ? (
                         <div className="space-y-2 text-[10px] text-slate-300" data-testid="monitoring-summary">
-                          <div>
-                            <StatusPill status="warning" label="SIMULATED TELEMETRY" testId="monitoring-sim-pill" />
-                          </div>
-                          <div>CPU Utilization: {activeRun.monitoring.cpu_percent}%</div>
-                          <div>Healthy Nodes: {activeRun.monitoring.healthy_resources}</div>
-                          <div>Optimization: {activeRun.monitoring.recommendation}</div>
-                          <div>Approval Required: {String(activeRun.monitoring.approval_required)}</div>
+                          {activeRun.sandbox_app ? (
+                            <div className="p-1.5 rounded border border-slate-800 bg-slate-900/50 space-y-1.5" data-testid="live-health-monitor">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <StatusPill
+                                  status={(liveHealthQuery.data?.alive ?? activeRun.sandbox_app.live_health?.alive) ? "healthy" : "danger"}
+                                  label={(liveHealthQuery.data?.alive ?? activeRun.sandbox_app.live_health?.alive) ? "LIVE: 200 OK" : "APP DOWN"}
+                                  testId="live-health-status-pill"
+                                />
+                                <span className="font-mono text-[8px] text-slate-400 shrink-0">
+                                  {(liveHealthQuery.data?.latency_ms ?? activeRun.sandbox_app.live_health?.latency_ms) != null
+                                    ? `${liveHealthQuery.data?.latency_ms ?? activeRun.sandbox_app.live_health?.latency_ms}ms`
+                                    : "—"}
+                                </span>
+                              </div>
+                              <div className="font-mono text-[8px] text-slate-400">
+                                PID {liveHealthQuery.data?.pid ?? activeRun.sandbox_app.pid ?? "—"} · Checked{" "}
+                                {liveHealthQuery.data?.checked_at ?? activeRun.sandbox_app.live_health?.checked_at ?? "—"} UTC
+                              </div>
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {(liveHealthQuery.data?.alive ?? activeRun.sandbox_app.live_health?.alive) ? (
+                                  <>
+                                    <Button
+                                      size="xs"
+                                      variant="outline"
+                                      disabled={isBusy}
+                                      onClick={() => stopAppMutation.mutate(activeRun.run_id)}
+                                      data-testid="monitor-stop-app-btn"
+                                    >
+                                      Stop App
+                                    </Button>
+                                    <Button
+                                      size="xs"
+                                      variant="outline"
+                                      disabled={isBusy}
+                                      onClick={() => startAppMutation.mutate(activeRun.run_id)}
+                                      data-testid="monitor-restart-app-btn"
+                                    >
+                                      Restart App
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <Button
+                                    size="xs"
+                                    variant="outline"
+                                    disabled={isBusy}
+                                    onClick={() => startAppMutation.mutate(activeRun.run_id)}
+                                    data-testid="monitor-start-app-btn"
+                                  >
+                                    Restart App
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          ) : null}
+                          {activeRun.monitoring ? (
+                            <>
+                              <div>
+                                <StatusPill status="warning" label="SIMULATED TELEMETRY" testId="monitoring-sim-pill" />
+                              </div>
+                              <div className="grid grid-cols-2 gap-1 font-mono text-[9px]">
+                                <div>CPU: {activeRun.monitoring.cpu_percent}%</div>
+                                <div>Mem: {activeRun.monitoring.memory_percent}%</div>
+                                <div>P95: {activeRun.monitoring.p95_latency_ms}ms</div>
+                                <div>Err: {activeRun.monitoring.error_rate_percent}%</div>
+                              </div>
+                              <div>Healthy Nodes: {activeRun.monitoring.healthy_resources}</div>
+                              <div>Optimization: {activeRun.monitoring.recommendation}</div>
+                              {activeRun.monitoring.approval_required &&
+                              activeRun.monitoring.recommendation !== "No change" ? (
+                                <Button
+                                  size="xs"
+                                  variant={activeRun.monitoring.optimization_applied ? "secondary" : "outline"}
+                                  disabled={isBusy || activeRun.monitoring.optimization_applied}
+                                  onClick={() => applyOptMutation.mutate(activeRun.run_id)}
+                                  data-testid="apply-optimization-btn"
+                                >
+                                  {activeRun.monitoring.optimization_applied
+                                    ? "Optimization Applied ✓"
+                                    : "Approve Optimization (Sim)"}
+                                </Button>
+                              ) : null}
+                            </>
+                          ) : null}
                         </div>
                       ) : (
                         <p className="text-[10px] text-slate-500">
@@ -1599,16 +2324,81 @@ export default function Home() {
 
                 <div className="execution-logs" data-testid="execution-logs">
                   <div className="logs-toolbar" data-testid="logs-toolbar">
-                    <span>
-                      <Terminal size={13} /> Backend Execution Logs
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        className={`sub-tab ${rightLogMode === "logs" ? "is-selected" : ""}`}
+                        onClick={() => setRightLogMode("logs")}
+                        data-testid="right-tab-logs"
+                      >
+                        <Terminal size={11} className="inline mr-1" />
+                        Logs
+                      </button>
+                      <button
+                        type="button"
+                        className={`sub-tab ${rightLogMode === "terminal" ? "is-selected" : ""}`}
+                        onClick={() => setRightLogMode("terminal")}
+                        data-testid="right-tab-terminal"
+                      >
+                        Sandbox Terminal ({activeRun?.sandbox_app?.terminal.length ?? 0})
+                      </button>
+                    </div>
                     <span className="sim-tag" data-testid="logs-sim-tag">
-                      {activeRun?.deployment?.simulated === false ? "LIVE" : "SIMULATED / PLAN-ONLY"}
+                      {rightLogMode === "terminal" && activeRun?.sandbox_app
+                        ? `SANDBOX · ${activeRun.sandbox_app.status}`
+                        : activeRun?.deployment?.simulated === false
+                          ? "LIVE"
+                          : "SIMULATED / PLAN-ONLY"}
                     </span>
                   </div>
                   <div className="logs-body" data-testid="logs-body">
                     {!activeRun ? (
                       <div className="log-line">Awaiting backend workflow execution...</div>
+                    ) : rightLogMode === "terminal" ? (
+                      !activeRun.sandbox_app ? (
+                        <div className="log-line">
+                          Approve deployment (or click Build & Launch Sandbox App) to execute commands in isolated sandbox.
+                        </div>
+                      ) : (
+                        <div className="space-y-2" data-testid="sandbox-terminal-output">
+                          {activeRun.sandbox_app.terminal.map((cmd, idx) => (
+                            <div key={`${cmd.timestamp}-${idx}`} className="border-b border-slate-800/80 pb-1">
+                              <div className="text-sky-300 font-mono">
+                                $ {cmd.command}{" "}
+                                <span className={cmd.exit_code === 0 ? "text-emerald-400" : "text-red-400"}>
+                                  [exit {cmd.exit_code}]
+                                </span>
+                              </div>
+                              {cmd.output ? (
+                                <pre className="whitespace-pre-wrap text-[8px] text-slate-300 mt-0.5 leading-tight">
+                                  {cmd.output}
+                                </pre>
+                              ) : null}
+                            </div>
+                          ))}
+                          {activeRun.sandbox_app.files.length > 0 ? (
+                            <div className="pt-1">
+                              <div className="flex flex-wrap gap-1 mb-1">
+                                {activeRun.sandbox_app.files.map((f) => (
+                                  <button
+                                    key={f.filename}
+                                    type="button"
+                                    onClick={() => setSelectedSandboxFile(f.filename)}
+                                    className={`tf-tab ${selectedSandboxFile === f.filename ? "is-active" : ""}`}
+                                    data-testid={`sandbox-file-${f.filename}`}
+                                  >
+                                    {f.filename}
+                                  </button>
+                                ))}
+                              </div>
+                              <pre className="whitespace-pre-wrap text-[8px] text-slate-300 bg-slate-950/70 p-1.5 rounded border border-slate-800 max-h-24 overflow-y-auto">
+                                {activeRun.sandbox_app.files.find((f) => f.filename === selectedSandboxFile)?.content ??
+                                  activeRun.sandbox_app.files[0]?.content}
+                              </pre>
+                            </div>
+                          ) : null}
+                        </div>
+                      )
                     ) : (
                       activeRun.logs.map((entry, index) => (
                         <div
@@ -1698,7 +2488,7 @@ export default function Home() {
         </div>
       ) : null}
 
-      <Toaster richColors />
+      <Toaster richColors position="top-right" offset={{ top: 58, right: 14 }} />
     </div>
   );
 }

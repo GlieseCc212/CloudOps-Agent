@@ -21,7 +21,7 @@ venv/
 *.tfvars
 !*.tfvars.example
 generated_terraform/
-generated_terraform/
+generated_apps/
 
 # SQLite local history
 /*.db

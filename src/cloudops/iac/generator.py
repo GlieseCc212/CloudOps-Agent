@@ -53,16 +53,35 @@ def _aws_files(
 ) -> dict[str, str]:
     db_block = ""
     if spec.database:
-        db_block = f'''
+        if "mongo" in db_name:
+            db_block = f'''
+resource "aws_docdb_cluster" "primary" {{
+  cluster_identifier  = "cloudops-{app_slug}-docdb"
+  engine              = "docdb"
+  storage_encrypted   = true
+  skip_final_snapshot = true
+}}
+'''
+        elif "redis" in db_name:
+            db_block = f'''
+resource "aws_elasticache_cluster" "primary" {{
+  cluster_id           = "cloudops-{app_slug}-redis"
+  engine               = "redis"
+  node_type            = "cache.t4g.micro"
+  num_cache_nodes      = 1
+}}
+'''
+        else:
+            db_block = f'''
 resource "aws_db_instance" "primary" {{
-  identifier             = "cloudops-{app_slug}-db"
-  engine                 = "{ 'postgres' if 'postgres' in db_name else 'mysql' }"
-  instance_class         = "db.t4g.micro"
-  allocated_storage      = 20
-  storage_encrypted      = true
-  publicly_accessible    = false
+  identifier              = "cloudops-{app_slug}-db"
+  engine                  = "{'mysql' if 'mysql' in db_name else 'mariadb' if 'mariadb' in db_name else 'postgres'}"
+  instance_class          = "db.t4g.micro"
+  allocated_storage       = 20
+  storage_encrypted       = true
+  publicly_accessible     = false
   backup_retention_period = 7
-  skip_final_snapshot    = true
+  skip_final_snapshot     = true
 }}
 '''
 
@@ -194,10 +213,29 @@ def _gcp_files(
 ) -> dict[str, str]:
     db_block = ""
     if spec.database:
-        db_block = f'''
+        if "mongo" in db_name:
+            db_block = f'''
+resource "google_firestore_database" "primary" {{
+  name        = "cloudops-{app_slug}-db"
+  location_id = var.region
+  type        = "FIRESTORE_NATIVE"
+}}
+'''
+        elif "redis" in db_name:
+            db_block = f'''
+resource "google_redis_instance" "primary" {{
+  name           = "cloudops-{app_slug}-redis"
+  tier           = "BASIC"
+  memory_size_gb = 1
+  region         = var.region
+}}
+'''
+        else:
+            db_version = "MYSQL_8_0" if "mysql" in db_name else "POSTGRES_15"
+            db_block = f'''
 resource "google_sql_database_instance" "primary" {{
   name             = "cloudops-{app_slug}-db"
-  database_version = "POSTGRES_15"
+  database_version = "{db_version}"
   region           = var.region
 
   settings {{
@@ -293,13 +331,53 @@ def _azure_files(
 ) -> dict[str, str]:
     db_block = ""
     if spec.database:
-        db_block = f'''
+        if "mongo" in db_name:
+            db_block = f'''
+resource "azurerm_cosmosdb_account" "primary" {{
+  name                          = "cloudops-{app_slug}-cosmos"
+  location                      = azurerm_resource_group.rg.location
+  resource_group_name           = azurerm_resource_group.rg.name
+  offer_type                    = "Standard"
+  kind                          = "MongoDB"
+  public_network_access_enabled = false
+  consistency_policy {{
+    consistency_level = "Session"
+  }}
+  geo_location {{
+    location          = azurerm_resource_group.rg.location
+    failover_priority = 0
+  }}
+}}
+'''
+        elif "redis" in db_name:
+            db_block = f'''
+resource "azurerm_redis_cache" "primary" {{
+  name                = "cloudops-{app_slug}-redis"
+  location            = azurerm_resource_group.rg.location
+  resource_group_name = azurerm_resource_group.rg.name
+  capacity            = 0
+  family              = "C"
+  sku_name            = "Basic"
+}}
+'''
+        elif "mysql" in db_name:
+            db_block = f'''
+resource "azurerm_mysql_flexible_server" "primary" {{
+  name                = "cloudops-{app_slug}-mysql"
+  resource_group_name = azurerm_resource_group.rg.name
+  location            = azurerm_resource_group.rg.location
+  sku_name            = "B_Standard_B1ms"
+  version             = "8.0.21"
+}}
+'''
+        else:
+            db_block = f'''
 resource "azurerm_postgresql_flexible_server" "primary" {{
-  name                   = "cloudops-{app_slug}-pg"
-  resource_group_name    = azurerm_resource_group.rg.name
-  location               = azurerm_resource_group.rg.location
-  version                = "15"
-  sku_name               = "B_Standard_B1ms"
+  name                          = "cloudops-{app_slug}-pg"
+  resource_group_name           = azurerm_resource_group.rg.name
+  location                      = azurerm_resource_group.rg.location
+  version                       = "15"
+  sku_name                      = "B_Standard_B1ms"
   public_network_access_enabled = false
 }}
 '''
